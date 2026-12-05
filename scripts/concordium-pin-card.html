@@ -1,0 +1,132 @@
+<!doctype html>
+<!--
+  Concordium testnet helper: pin an agent's Agent Card on chain (CIS-8004 setAgentURI).
+  Local tool, not part of the app. Serve this folder on localhost and open it in the browser that
+  has the Concordium Wallet for Web:
+      cd scripts && python3 -m http.server 8080
+      open http://localhost:8080/concordium-pin-card.html
+  Concordium's registry service builds the transaction; your Concordium wallet shows it and signs
+  it. This page never sees a key.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Pin an Agent Card (Concordium testnet)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; color: #1b1f24; }
+  input { width: 100%; padding: 8px; font: 13px ui-monospace, monospace; box-sizing: border-box; }
+  button { padding: 10px 16px; font-size: 15px; margin: 12px 8px 0 0; cursor: pointer; }
+  table { border-collapse: collapse; margin-top: 16px; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #ddd; font-size: 13px; vertical-align: top; word-break: break-all; }
+  .ok { color: #11795a; } .bad { color: #b42318; } .warn { color: #a15c07; }
+  #log div { font: 13px ui-monospace, monospace; margin-top: 4px; }
+</style>
+</head>
+<body>
+<h1>Pin an Agent Card</h1>
+<p>Sets the card's address and SHA-256 on chain for your agent (Concordium <b>testnet</b>, CIS-8004 <code>setAgentURI</code>). Your Concordium wallet asks you to approve; nothing else is signed.</p>
+<label>Badge (Agent ID)<input id="badge" value="JyP9YMpp6XgsfmcsMRBL8" /></label>
+<label>Agent Card address<input id="uri" value="https://raw.githubusercontent.com/AQEELERRHH/attnn/d082e556656fdcd08556467b920a2da0b02ba3de/docs/agents/attnn-demo-bidder.json" /></label>
+<button id="check">1. Check</button><button id="pin" disabled>2. Pin card (wallet)</button>
+<table id="table" hidden><tbody></tbody></table>
+<div id="log"></div>
+
+<script type="module">
+const REGISTRY = "https://agent-registry-mcp.concordium.com";
+const TESTNET_GENESIS = "4221332d34e1694168c2a0c0b3fd0f27";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const log = (msg, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = msg; $("log").appendChild(d); };
+let ready = null;
+
+async function sha256Hex(buf) {
+  const h = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function badgeCheck(badge) {
+  const res = await fetch(`${REGISTRY}/v1/check-badge/${encodeURIComponent(badge)}?network=testnet`, { cache: "no-store" });
+  return res.json();
+}
+
+$("check").onclick = async () => {
+  $("pin").disabled = true;
+  ready = null;
+  $("log").textContent = "";
+  const badge = $("badge").value.trim();
+  const uri = $("uri").value.trim();
+  const rows = [];
+  try {
+    const card = await fetch(uri, { cache: "no-store" });
+    if (!card.ok) throw new Error(`the card answered HTTP ${card.status}`);
+    const hash = await sha256Hex(await card.arrayBuffer());
+    const c = await badgeCheck(badge);
+    const on = c.on_chain || {};
+    rows.push(["Network", esc(c.network)], ["Owner", esc(on.owner_account)], ["Status", esc(on.status)]);
+    rows.push(["Card address on chain now", esc(on.agent_uri || "(none)")], ["Hash on chain now", esc(on.metadata_hash_hex || "(none)")]);
+    rows.push(["Card hash (as served)", esc(hash)]);
+    const pinned = on.agent_uri === uri && String(on.metadata_hash_hex || "").toLowerCase() === hash;
+    rows.push(["Pinned", pinned ? '<span class="ok">yes: nothing to do</span>' : '<span class="warn">not yet</span>']);
+    if (c.network !== "testnet") throw new Error("this helper is for testnet badges only");
+    if (on.status !== "Active") throw new Error("the agent isn't Active");
+    if (!pinned) { ready = { badge, uri, hash, owner: on.owner_account }; $("pin").disabled = false; }
+  } catch (err) {
+    rows.push(["Problem", `<span class="bad">${esc(err.message)}</span>`]);
+  }
+  $("table").hidden = false;
+  $("table").querySelector("tbody").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("");
+};
+
+async function walletProvider() {
+  for (let i = 0; i < 30 && !window.concordium; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!window.concordium) throw new Error("No Concordium Wallet for Web found in this browser.");
+  return window.concordium;
+}
+
+$("pin").onclick = async () => {
+  if (!ready) return;
+  $("pin").disabled = true;
+  $("log").textContent = "";
+  try {
+    const wallet = await walletProvider();
+    const [account] = await wallet.requestAccounts();
+    const chain = String((await wallet.getSelectedChain()) || "");
+    if (!chain.startsWith(TESTNET_GENESIS)) throw new Error("Switch the Concordium wallet to Testnet and try again.");
+    if (account !== ready.owner) throw new Error(`Select the agent's owner account ${ready.owner} in the wallet (now ${account}).`);
+    const q = new URLSearchParams({ metadata_hash_hex: ready.hash, agent_uri: ready.uri, sender: account, network: "testnet" });
+    const built = await (await fetch(`${REGISTRY}/v1/build-set-agent-uri/${encodeURIComponent(ready.badge)}?${q}`)).json();
+    const hex = built.parameter_hex ?? built.hex;
+    const receive = built.receive_name ?? "CIS-8004.setAgentURI";
+    const contract = built.contract_address ?? { index: 12802, subindex: 0 };
+    if (!hex || !/setAgentURI$/.test(receive) || Number(contract.index) !== 12802 || Number(contract.subindex) !== 0) {
+      log("The registry service's answer wasn't what this page expects. Send this to the team:", "bad");
+      log(JSON.stringify(built).slice(0, 2000));
+      return;
+    }
+    const sdk = await import("https://esm.sh/@concordium/web-sdk@12.0.2");
+    log("Approve the transaction in your Concordium wallet (contract 12802, setAgentURI, amount 0 CCD)…");
+    const tx = await wallet.sendTransaction(account, sdk.AccountTransactionType.Update, {
+      amount: sdk.CcdAmount.zero(),
+      address: sdk.ContractAddress.create(BigInt(contract.index), BigInt(contract.subindex)),
+      receiveName: sdk.ReceiveName.fromString(receive),
+      maxContractExecutionEnergy: sdk.Energy.create(BigInt(built.suggested_energy || 30000)),
+      message: sdk.Parameter.fromHexString(hex),
+    });
+    log(`Sent: ${tx}`, "ok");
+    log("Waiting for Concordium's badge check…");
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const c = await badgeCheck(ready.badge).catch(() => null);
+      if (String(c?.on_chain?.metadata_hash_hex || "").toLowerCase() === ready.hash) {
+        log(c.badge_valid ? "Pinned. Concordium says the badge is valid." : `Pinned, but the badge check reports: ${(c.issues || []).map((x) => x.message ?? JSON.stringify(x)).join("; ")}`, c.badge_valid ? "ok" : "warn");
+        return;
+      }
+    }
+    log("Sent, but not visible yet. Press 1. Check again in a minute.", "warn");
+  } catch (err) {
+    log(String(err?.message || err), "bad");
+    $("pin").disabled = false;
+  }
+};
+</script>
+</body>
+</html>

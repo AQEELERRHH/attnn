@@ -64,14 +64,14 @@ $("check").onclick = async () => {
     const hash = await sha256Hex(await card.arrayBuffer());
     const c = await badgeCheck(badge);
     const on = c.on_chain || {};
-    rows.push(["Network", esc(c.network)], ["Owner", esc(on.owner_account)], ["Status", esc(on.status)]);
+    rows.push(["Agent number", esc(c.token_id)], ["Network", esc(c.network)], ["Owner", esc(on.owner_account)], ["Status", esc(on.status)]);
     rows.push(["Card address on chain now", esc(on.agent_uri || "(none)")], ["Hash on chain now", esc(on.metadata_hash_hex || "(none)")]);
     rows.push(["Card hash (as served)", esc(hash)]);
     const pinned = on.agent_uri === uri && String(on.metadata_hash_hex || "").toLowerCase() === hash;
     rows.push(["Pinned", pinned ? '<span class="ok">yes: nothing to do</span>' : '<span class="warn">not yet</span>']);
     if (c.network !== "testnet") throw new Error("this helper is for testnet badges only");
     if (on.status !== "Active") throw new Error("the agent isn't Active");
-    if (!pinned) { ready = { badge, uri, hash, owner: on.owner_account }; $("pin").disabled = false; $("show").disabled = false; }
+    if (!pinned) { ready = { badge, uri, hash, owner: on.owner_account, tokenId: String(c.token_id) }; $("pin").disabled = false; $("show").disabled = false; }
   } catch (err) {
     rows.push(["Problem", `<span class="bad">${esc(err.message)}</span>`]);
   }
@@ -118,13 +118,18 @@ $("pin").onclick = async () => {
       return;
     }
     const sdk = await import("https://esm.sh/@concordium/web-sdk@12.0.2");
-    // Encode it here exactly as the wallet will, and refuse to send if it differs from Concordium's own bytes.
-    const schemaBytes = Uint8Array.from(atob(SET_AGENT_URI_SCHEMA), (c) => c.charCodeAt(0));
-    const mine = [...new Uint8Array(sdk.serializeTypeValue(built.parameter_json, schemaBytes).buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (mine !== hex) {
-      log("Safety check failed: the encoded data doesn't match Concordium's. Nothing was sent. Send this to the team:", "bad");
-      log(`service ${hex}`);
-      log(`page    ${mine}`);
+    // Rebuild the expected bytes by hand from what we asked for (token id, card address, hash), in the
+    // layout SET_AGENT_URI_SCHEMA describes, and refuse to send if Concordium's bytes differ.
+    const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const u32le = (n) => toHex([n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255]);
+    const tokenId = BigInt(ready.tokenId);
+    const idHex = toHex(Array.from({ length: 8 }, (_, k) => Number((tokenId >> BigInt(8 * k)) & 255n)));
+    const uriBytes = new TextEncoder().encode(ready.uri);
+    const expected = "08" + idHex + "01" + u32le(uriBytes.length) + toHex(uriBytes) + "01" + ready.hash;
+    if (expected !== hex || built.parameter_json?.token_id !== idHex) {
+      log("Safety check failed: Concordium's data isn't exactly this card for this agent. Nothing was sent. Send this to the team:", "bad");
+      log(`service  ${hex}`);
+      log(`expected ${expected}`);
       return;
     }
     log("Safety check passed: the data matches what Concordium built.", "ok");

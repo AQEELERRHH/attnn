@@ -185,3 +185,48 @@ describe("evaluateBadge", () => {
     assert.match(compressed.reasons.join(" "), /uncompressed/);
   });
 });
+
+describe("live registry answers (AfriRadar's demo buyer, testnet, 5 Dec 2026)", () => {
+  // Recorded with scripts/concordium-check.mjs against agent-registry-mcp.concordium.com.
+  const liveBadge = "JyP9X9mzUsmUZnQoYUytX";
+  const liveOwner = "4mX6mBtX2FUgoW8hMio2hcjZsh57hcPG2gN9vTi71bYrb5FoTj";
+  const hash = "aab761c9c4236a83fc9094cc947abee0e5a73357cc17d146cc9bd0c774a88342";
+  const solanaKey = { namespace: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", key_type: "ed25519", public_key_hex: "161c2f082ef81395bd0b194e34090b5b7cfd1564c639716ece38e29dbcfe66d6" };
+  const liveAgent = (k: unknown = solanaKey) => ({
+    network: "testnet", token_address: liveBadge, token_id: "1709", token_id_u64: 1709, owner_account: liveOwner,
+    agent_uri: "https://api.afriradar.com/agents/buyer.json", metadata_hash_hex: hash,
+    external_reference: { contract_address: { index: 12801, subindex: 0 }, kind: "Cis8", key: k },
+    agent_wallet: liveOwner, status: "Active", registered_at: "2026-12-03T17:20:04.605+00:00",
+  });
+  const liveCheck = {
+    token_id: 1709, token_address: liveBadge, agent_uri: "https://api.afriradar.com/agents/buyer.json", http_status: 200, card_sha256: hash,
+    on_chain: { owner_account: liveOwner, status: "Active", agent_uri: "https://api.afriradar.com/agents/buyer.json", metadata_hash_hex: hash },
+    checks: {
+      on_chain_agent_found: true, status_active: true, has_agent_uri: true, card_fetched: true, hash_matches_on_chain: true, badge_present: true,
+      badge_embedding: "extension", badge_well_formed: true, token_address_matches: true, owner_matches: true, contracts_match: true,
+      verify_present: true, extension_conformant: true, verification_present: true, verify_url_matches: true,
+    },
+    badge_valid: true, issues: [], network: "testnet",
+    expected: { chain: "ccd:4221332d34e1694168c2a0c0b3fd0f27", contracts: { cis8004: "12802,0", cis8: "12801,0" } },
+  };
+  const liveBinding = (k: unknown = solanaKey) => ({
+    network: "testnet", owner: liveOwner, external_key: k, proof_scheme: "solana-ed25519",
+    metadata: [{ key: "agent", value: "AfriRadar demo buyer" }], status: "Active", last_updated: "2026-12-03T17:19:26.605+00:00",
+  });
+
+  test("a Solana-bound agent passes all five checks but can't vouch for an EVM wallet", () => {
+    const v = evaluateBadge(liveBadge, "testnet", { agent: liveAgent(), check: liveCheck, binding: liveBinding() }, WALLET);
+    assert.equal(v.verified, false);
+    assert.equal(v.reasons.length, 1, v.reasons.join(" | "));
+    assert.match(v.reasons[0]!, /isn't an EVM key/);
+    assert.equal(v.owner, liveOwner);
+    assert.equal(v.tokenId, "1709");
+  });
+
+  test("the same live shapes with an EVM key bound to the bidding wallet: verified", () => {
+    const k = key();
+    const v = evaluateBadge(liveBadge, "testnet", { agent: liveAgent(k), check: liveCheck, binding: liveBinding(k) }, WALLET);
+    assert.deepEqual(v.reasons, []);
+    assert.equal(v.verified, true);
+  });
+});

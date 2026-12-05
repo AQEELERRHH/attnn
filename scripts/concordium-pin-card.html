@@ -34,6 +34,9 @@
 <script type="module">
 const REGISTRY = "https://agent-registry-mcp.concordium.com";
 const TESTNET_GENESIS = "4221332d34e1694168c2a0c0b3fd0f27";
+// Layout of setAgentURI's parameter { token_id: TokenIdU64, agent_uri: Option<String>, metadata_hash: Option<[u8; 32]> },
+// so the wallet can encode (and show) it. Checked against the registry service's own parameter_hex.
+const SET_AGENT_URI_SCHEMA = "FAADAAAACAAAAHRva2VuX2lkHQAJAAAAYWdlbnRfdXJpFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFgINAAAAbWV0YWRhdGFfaGFzaBUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABMgAAAAAg==";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const log = (msg, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = msg; $("log").appendChild(d); };
@@ -106,23 +109,38 @@ $("pin").onclick = async () => {
     if (account !== ready.owner) throw new Error(`Select the agent's owner account ${ready.owner} in the wallet (now ${account}).`);
     const q = new URLSearchParams({ metadata_hash_hex: ready.hash, agent_uri: ready.uri, sender: account, network: "testnet" });
     const built = await (await fetch(`${REGISTRY}/v1/build-set-agent-uri/${encodeURIComponent(ready.badge)}?${q}`)).json();
-    const hex = built.parameter_hex ?? built.hex;
-    const receive = built.receive_name ?? "CIS-8004.setAgentURI";
-    const contract = built.contract_address ?? { index: 12802, subindex: 0 };
-    if (!hex || !/setAgentURI$/.test(receive) || Number(contract.index) !== 12802 || Number(contract.subindex) !== 0) {
+    const hex = String(built.parameter_hex ?? "").toLowerCase();
+    const receive = built.receive_name;
+    const contract = built.contract_address ?? {};
+    if (!hex || !built.parameter_json || receive !== "CIS-8004.setAgentURI" || Number(contract.index) !== 12802 || Number(contract.subindex) !== 0) {
       log("The registry service's answer wasn't what this page expects. Send this to the team:", "bad");
       log(JSON.stringify(built).slice(0, 2000));
       return;
     }
     const sdk = await import("https://esm.sh/@concordium/web-sdk@12.0.2");
-    log("Approve the transaction in your Concordium wallet (contract 12802, setAgentURI, amount 0 CCD)…");
-    const tx = await wallet.sendTransaction(account, sdk.AccountTransactionType.Update, {
-      amount: sdk.CcdAmount.zero(),
-      address: sdk.ContractAddress.create(BigInt(contract.index), BigInt(contract.subindex)),
-      receiveName: sdk.ReceiveName.fromString(receive),
-      maxContractExecutionEnergy: sdk.Energy.create(BigInt(built.suggested_energy || 30000)),
-      message: sdk.Parameter.fromHexString(hex),
-    });
+    // Encode it here exactly as the wallet will, and refuse to send if it differs from Concordium's own bytes.
+    const schemaBytes = Uint8Array.from(atob(SET_AGENT_URI_SCHEMA), (c) => c.charCodeAt(0));
+    const mine = [...new Uint8Array(sdk.serializeTypeValue(built.parameter_json, schemaBytes).buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (mine !== hex) {
+      log("Safety check failed: the encoded data doesn't match Concordium's. Nothing was sent. Send this to the team:", "bad");
+      log(`service ${hex}`);
+      log(`page    ${mine}`);
+      return;
+    }
+    log("Safety check passed: the data matches what Concordium built.", "ok");
+    log("Approve the transaction in your Concordium wallet (contract 12802, CIS-8004.setAgentURI, amount 0 CCD)…");
+    const tx = await wallet.sendTransaction(
+      account,
+      sdk.AccountTransactionType.Update,
+      {
+        amount: sdk.CcdAmount.zero(),
+        address: sdk.ContractAddress.create(BigInt(contract.index), BigInt(contract.subindex)),
+        receiveName: sdk.ReceiveName.fromString(receive),
+        maxContractExecutionEnergy: sdk.Energy.create(BigInt(built.suggested_energy || 30000)),
+      },
+      built.parameter_json,
+      { type: "parameter", value: SET_AGENT_URI_SCHEMA },
+    );
     log(`Sent: ${tx}`, "ok");
     log("Waiting for Concordium's badge check…");
     for (let i = 0; i < 30; i++) {

@@ -15,7 +15,7 @@ const env = (k) => process.env[k]?.trim() ?? "";
 const network = env("ARC_NETWORK").toLowerCase() === "mainnet" ? "mainnet" : "testnet";
 const expected = {
   mainnet: { chainId: 5042, rpc: "https://rpc.mainnet.arc.io", circle: "ARC" },
-  testnet: { chainId: 5042002, rpc: "https://rpc.testnet.arc.network", circle: "ARC-TESTNET" },
+  testnet: { chainId: 5042002, rpc: "https://rpc.testnet.arc.io", circle: "ARC-TESTNET" },
 }[network];
 const USDC = "0x3600000000000000000000000000000000000000";
 

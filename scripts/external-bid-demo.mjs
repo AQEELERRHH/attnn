@@ -37,7 +37,7 @@ if (!handle || !key) {
 
 const arc = mainnet
   ? defineChain({ id: 5042, name: "Arc", nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 }, rpcUrls: { default: { http: [process.env.ARC_RPC_URL || "https://rpc.mainnet.arc.io"] } } })
-  : defineChain({ id: 5042002, name: "Arc Testnet", nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 }, rpcUrls: { default: { http: [process.env.ARC_RPC_URL || "https://rpc.testnet.arc.network"] } } });
+  : defineChain({ id: 5042002, name: "Arc Testnet", nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 }, rpcUrls: { default: { http: [process.env.ARC_RPC_URL || "https://rpc.testnet.arc.io"] } } });
 const account = privateKeyToAccount(key);
 const wallet = createWalletClient({ account, chain: arc, transport: http() });
 const chain = createPublicClient({ chain: arc, transport: http() });
@@ -48,7 +48,7 @@ line("Chain", mainnet ? "Arc mainnet (real USDC)" : "Arc Testnet");
 line("Agent wallet", account.address);
 
 // 1. Read the profile over x402, paying from this wallet.
-const gateway = new GatewayClient({ chain: mainnet ? "arc" : "arcTestnet", privateKey: key });
+const gateway = new GatewayClient({ chain: mainnet ? "arc" : "arcTestnet", privateKey: key, rpcUrl: process.env.ARC_RPC_URL || (mainnet ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.io") });
 if (flag("deposit")) {
   console.log(`\nDepositing ${flag("deposit")} USDC into Gateway for profile reads…`);
   line("Deposit tx", (await gateway.deposit(flag("deposit"))).depositTxHash);

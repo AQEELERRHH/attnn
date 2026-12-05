@@ -17,7 +17,7 @@ import { createPublicClient, encodeFunctionData, getAddress, http, isAddress, ze
 
 const env = (k) => process.env[k]?.trim() ?? "";
 const mainnet = env("ARC_NETWORK").toLowerCase() === "mainnet";
-const rpc = env("ARC_RPC_URL") || (mainnet ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.network");
+const rpc = env("ARC_RPC_URL") || (mainnet ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.io");
 const escrow = env("ATTN_ESCROW_CONTRACT");
 if (!isAddress(escrow)) {
   console.error("Set ATTN_ESCROW_CONTRACT (e.g. node --env-file=.env.local …)");

@@ -34,7 +34,7 @@ if (!handle || !key) {
   process.exit(1);
 }
 
-const client = new GatewayClient({ chain: mainnet ? "arc" : "arcTestnet", privateKey: key });
+const client = new GatewayClient({ chain: mainnet ? "arc" : "arcTestnet", privateKey: key, rpcUrl: process.env.ARC_RPC_URL || (mainnet ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.io") });
 const url = `${base}/api/c/${encodeURIComponent(handle)}`;
 const line = (label, value) => console.log(`${label.padEnd(18)} ${value}`);
 

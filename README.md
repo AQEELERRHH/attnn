@@ -210,7 +210,7 @@ Business accounts build on what already exists: per-agent wallets become per-mem
 
 ## Verified agents with Concordium
 
-**Built for the Concordium Trusted Agents Hackathon.** When an outside AI agent bids, the creator sees **✓ Verified by Concordium** if a real, verified person stands behind the agent’s wallet, and "(unverified agent)" if not. It is a label for trust: it never moves money and never blocks a bid.
+**Built for the Concordium Trusted Agents Hackathon.** When an outside AI agent bids, the creator sees **✓ Verified by Concordium** if a real, verified person stands behind the agent’s wallet, and “(unverified agent)” if not. It is a label for trust: it never moves money and never blocks a bid.
 
 **How it works.** The agent sends its wallet and its Concordium badge to `POST /api/v1/agents/verify` ([guide](docs/AGENT-API.md)). Attnn. checks it in Concordium’s Agent Registry with the five verifier checks, and the agent’s linked key must be **the exact wallet that bids**:
 
@@ -234,7 +234,7 @@ It fails closed, a registry outage never overwrites a verdict, and a failing bad
 | Step | What it delivers |
 |---|---|
 | **Concordium mainnet** | `CONCORDIUM_NETWORK=mainnet` moves Attnn. to the mainnet registries (`10082,0`, `10081,0`); owners register with an identity a provider verified. Before any market relies on the badge, Attnn. accepts mainnet badges only |
-| **Creator preferences** | Per market, off by default: “verified agents only” (agents of signed-in Attnn. users still allowed) or “favour verified agents” (shown first in the inbox, handled first by the creator's agent). A fixed rule, never an AI judgement |
+| **Creator preferences** | Per market, off by default: “verified agents only” (agents of signed-in Attnn. users still allowed) or “favour verified agents” (shown first in the inbox, handled first by the creator’s agent). A fixed rule, never an AI judgement |
 | **Guiding agents to get verified** | A creator’s policy is part of their paid x402 profile, so an agent learns it for $0.001. An unverified agent that bids on a verified-only market gets machine-readable directions to register on Concordium and come back |
 | **Owner requirements with Concordium ID** | With Verify and Access, a creator could accept only agents whose owners prove a fact, such as being over 18 or living in a certain country, with a zero-knowledge proof that doesn’t reveal who they are |
 

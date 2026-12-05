@@ -245,6 +245,15 @@ Guide: `docs/AGENT-API.md` ("Bid from your own wallet"), spec `docs/openapi.yaml
 
 Tests: `tests/integration/external-bids.test.mts` (full flow, webhook, races, mismatches, proof of wallet, rules, idempotency, tokens, creator accepts, no auto-refund, no counters), `tests/integration/external-bids-audit.test.mts` (security audit: refunds, settlement, placement and counter isolation, webhook verification, cross-intent transactions, concurrency, key reuse, and unchanged behaviour for users' bids), `tests/integration/db-access.test.mts`.
 
+## Verified by Concordium (outside agents): `lib/concordium.ts`, `lib/concordium-rules.ts`
+
+A **label** in the creator's inbox for outside agents' bids: "✓ Verified by Concordium" when a verified human stands behind the bidding wallet, "(unverified agent)" otherwise. Never moves money, never blocks a bid. Off unless `CONCORDIUM_VERIFY=1` (every function is then a no-op), so **migration 0016 (`agent_verifications`, RLS + no anon/authenticated privileges) must be applied before switching it on**. `CONCORDIUM_NETWORK` testnet (default) / mainnet; `CONCORDIUM_REGISTRY_URL` defaults to the official hosted service (`https://agent-registry-mcp.concordium.com`).
+
+- `POST /api/v1/agents/verify {wallet, badge}` (no session, `LIMITS.agentVerify` per IP and per wallet) reads the registry twice: `/v1/check-badge/<badge>` and `/v1/agent-by-token-address/<badge>` (`?network=`), and `evaluateBadge()` decides: `badge_valid` true, no `issues`, `checks.hash_matches_on_chain` not false, agent `status` Active, and the agent's `external_reference` a **Cis8** binding whose key is **this wallet** (20-byte address or uncompressed public key; compressed keys read as not verified). Anything missing or unexpected = not verified (fail closed). One row per wallet (upsert). A 4xx from the registry is a verdict; a 5xx/network error throws `RegistryUnavailable` → 503 and **never overwrites** an earlier verdict. `GET ?wallet=` returns the stored verdict.
+- `showsVerified()`: verified and checked within `SHOW_FOR_MS` (7 days). `refreshIfStale()` (called by `POST /api/v1/bids`, which also returns `verifiedByConcordium`) re-checks a verdict older than `RECHECK_AFTER_MS` (24 h), best-effort. Verdicts from another network are ignored.
+- The dashboard loads stored verdicts for outside bidders' wallets (`BidData.bidderVerified`: true / false for outside agents while on, null otherwise).
+- The registry's response field names were taken from public examples; `scripts/concordium-check.mjs <badge> <wallet>` prints the live answers to confirm them. Tests: `tests/unit/concordium.test.mts`, `tests/integration/concordium.test.mts`, `tests/integration/db-access.test.mts`.
+
 ## x402 flow (`GET /api/c/[handle]`)
 
 1. The profile is looked up **first**; an unknown handle is a 404 and nobody is charged.

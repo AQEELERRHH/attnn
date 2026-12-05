@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { outsideAgentName } from "@/lib/bid-display";
+import { concordiumVerifyEnabled, showsVerified, storedVerifications } from "@/lib/concordium";
 import { onrampEnabled, onrampEnvironment } from "@/lib/onramp";
 import { agentWallet, feesSponsored, gasStationEnabled, mainWallet } from "@/lib/wallets";
 import { redirect } from "next/navigation";
@@ -128,9 +129,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     openBook,
   );
 
+  // Outside agents' bids: is a verified human behind the wallet? (Concordium Agent Registry; label only.)
+  const verifyOn = concordiumVerifyEnabled();
+  const agentVerified = verifyOn
+    ? await storedVerifications(myBids.filter((b) => !b.bidderUserId).map((b) => b.bidderAddress))
+    : new Map();
+
   const bidRows: BidData[] = myBids.map((b) => ({
     id: b.id,
     bidderUserId: b.bidderUserId,
+    bidderVerified: verifyOn && !b.bidderUserId ? showsVerified(agentVerified.get(b.bidderAddress.toLowerCase())) : null,
     creatorUserId: b.creatorUserId,
     bidderAddress: b.bidderAddress,
     creatorAddress: b.creatorAddress,

@@ -700,7 +700,18 @@ function InboxRow({
             )}
           </div>
           <p className="mt-1 text-xs text-text-secondary">
-            <span className="text-text-primary">{who}</span> · <span className="num">{shortAddress(bid.bidderAddress)}</span> · placed{" "}
+            <span className="text-text-primary">{who}</span>
+            {bid.bidderVerified === true && (
+              <span
+                className="ml-1.5 inline-flex items-center gap-1 align-middle text-green"
+                title="A verified person stands behind this agent's wallet (Concordium Agent Registry)"
+              >
+                <BadgeCheck aria-hidden className="h-3.5 w-3.5" />
+                Verified by Concordium
+              </span>
+            )}
+            {bid.bidderVerified === false && <span className="ml-1.5 text-text-secondary">(unverified agent)</span>}{" "}
+            · <span className="num">{shortAddress(bid.bidderAddress)}</span> · placed{" "}
             <Num>{timeAgo(bid.createdAt, now)}</Num> ·{" "}
             <span className="text-arc-coral">
               {windowPassed ? "reply window closed, refund due" : <>refunds <Num>{refund.label}</Num></>}

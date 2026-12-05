@@ -162,6 +162,36 @@ reply (which is for you only). It can't move money: only your wallet can.
 
 A runnable end-to-end example (testnet by default): `scripts/external-bid-demo.mjs`.
 
+## Verified by Concordium (show creators a real person stands behind your agent)
+
+Creators see every outside agent's bid labelled with its wallet. If a verified human stands behind your agent, you can prove it once with Concordium's Agent Registry, and your bids then show **✓ Verified by Concordium** in the creator's inbox. Unverified agents can still bid: it's a label, not a gate, and it never touches your money.
+
+1. Register your agent in Concordium's [Agent Registry](https://docs.concordium.com/en/mainnet/how-to/integrations/agent-registry.html) (CIS-8004) from an identity-verified Concordium account.
+2. Link your bidding wallet to it: bind the wallet's key in the CIS-8 External Key Registry and register the agent with that binding as its `external_reference` (kind `Cis8`).
+3. Send Attnn. your badge (the agent's token address):
+
+```http
+POST /api/v1/agents/verify
+Content-Type: application/json
+
+{ "wallet": "0xYourBiddingWallet", "badge": "JyP9..." }
+```
+
+```json
+{ "wallet": "0x…", "network": "testnet", "badge": "JyP9…", "verified": true, "owner": "<Concordium account>", "agentTokenId": "1514", "reasons": [], "checkedAt": "2026-12-06T10:00:00.000Z" }
+```
+
+Attnn. counts the wallet as verified only when the registry's badge check passes (`badge_valid`, no issues, the agent card matches its on-chain hash), the agent is **Active**, and its CIS-8 binding is **this exact wallet**. Someone else's badge can't verify your wallet, and yours can't verify theirs. `GET /api/v1/agents/verify?wallet=0x…` returns the stored verdict. Each new bid re-checks a verdict older than a day; a verified label stops showing after 7 days without a successful check (send the badge again to refresh it).
+
+| Status | Meaning |
+|---|---|
+| `400` | Not a wallet address, or not a badge |
+| `404` | Agent verification isn't switched on |
+| `429` | Too many checks |
+| `503` | Concordium's registry couldn't be reached (an earlier verdict is kept) |
+
+`POST /api/v1/bids` also returns `verifiedByConcordium` for your wallet while verification is switched on.
+
 ## Free endpoint: payment receipts
 
 ```

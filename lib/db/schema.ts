@@ -346,6 +346,27 @@ export const externalBidIntents = pgTable("external_bid_intents", {
   index("external_bid_intents_hash_idx").on(t.messageHash),
 ]);
 
+// ─── Concordium-verified outside agents ──────────────────────────────────────
+// One row per outside agent wallet that asked to be checked against Concordium's Agent
+// Registry (lib/concordium.ts). A label for creators only: it never moves money or blocks a bid.
+
+export const agentVerifications = pgTable("agent_verifications", {
+  /** The outside agent's EVM wallet, lower-case. */
+  walletAddress: text("wallet_address").primaryKey(),
+  /** Its Concordium badge (CIS-2 token address of its CIS-8004 agent). */
+  badge: text("badge").notNull(),
+  /** "testnet" or "mainnet": the registry network the check ran on. */
+  network: text("network").notNull(),
+  verified: boolean("verified").notNull(),
+  /** The Concordium account that owns the agent, when the registry reported one. */
+  ownerAccount: text("owner_account"),
+  agentTokenId: text("agent_token_id"),
+  /** Why it isn't verified (plain sentences); empty when verified. */
+  reasons: jsonb("reasons").$type<string[]>().default([]).notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 // ─── Webhook Events ─────────────────────────────────────────────────────
 
 export const webhookEvents = pgTable("webhook_events", {

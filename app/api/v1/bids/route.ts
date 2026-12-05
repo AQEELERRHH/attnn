@@ -4,6 +4,7 @@ import { LIMITS, limitOrNull } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/api-request";
 import { BidError } from "@/lib/bids";
 import { callsFor, createExternalBidIntent, intentToken } from "@/lib/external-bids";
+import { concordiumVerifyEnabled, refreshIfStale, showsVerified } from "@/lib/concordium";
 
 /**
  * POST /api/v1/bids: an outside agent asks to bid from its own wallet (docs/AGENTS.md).
@@ -29,6 +30,10 @@ export async function POST(req: NextRequest) {
       bidder: body.bidder,
       idempotencyKey: req.headers.get("idempotency-key"),
     });
+    // Label only (shown to the creator); never blocks the bid. Re-checked if the last check is old.
+    const concordium = concordiumVerifyEnabled()
+      ? { verifiedByConcordium: showsVerified(await refreshIfStale(intent.bidderAddress).catch(() => undefined)) }
+      : {};
     return NextResponse.json(
       {
         id: intent.id,
@@ -38,6 +43,7 @@ export async function POST(req: NextRequest) {
         amount: intent.amountUsdc,
         messageHash: intent.messageHash,
         calls: callsFor(intent),
+        ...concordium,
         next: `Send both calls from ${intent.bidderAddress} on Arc, in order, then POST /api/v1/bids/${intent.id}/confirm with { "txHash": <the placeBid transaction> }.`,
       },
       { status: created ? 201 : 200 },

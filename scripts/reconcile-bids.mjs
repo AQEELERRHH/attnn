@@ -23,7 +23,7 @@ import { createPublicClient, http, toFunctionSelector } from "viem";
 import { writeFileSync } from "node:fs";
 
 const ESCROW = process.env.ATTN_ESCROW_CONTRACT?.toLowerCase();
-const RPC = process.env.ARC_RPC_URL || (process.env.ARC_NETWORK?.trim().toLowerCase() === "mainnet" ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.network");
+const RPC = process.env.ARC_RPC_URL || (process.env.ARC_NETWORK?.trim().toLowerCase() === "mainnet" ? "https://rpc.mainnet.arc.io" : "https://rpc.testnet.arc.io");
 if (!process.env.DATABASE_URL || !ESCROW) {
   console.error("Set DATABASE_URL and ATTN_ESCROW_CONTRACT (e.g. node --env-file=.env.local …)");
   process.exit(1);

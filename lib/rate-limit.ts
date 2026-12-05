@@ -32,6 +32,8 @@ export const LIMITS = {
   externalBidWallet: { name: "external-bid-wallet", max: 30, windowMs: 60 * 60 * 1000 },
   // Status reads and confirmations (cheap, but each may read Arc).
   externalBidRead: { name: "external-bid-read", max: 600, windowMs: 60 * 60 * 1000 },
+  // Concordium badge checks for outside agents (each one reads the registry twice).
+  agentVerify: { name: "agent-verify", max: 30, windowMs: 60 * 60 * 1000 },
   profileWrite: { name: "profile-write", max: 60, windowMs: 60 * 60 * 1000 },
   upload: { name: "upload", max: 20, windowMs: 60 * 60 * 1000 },
   // Creator social verification (X / LinkedIn sign-in): starts per hour.

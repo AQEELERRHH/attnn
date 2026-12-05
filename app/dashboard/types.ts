@@ -48,6 +48,11 @@ export interface BidData {
   id: string;
   /** Null for an outside agent's bid (external bid API); agentName then names its wallet. */
   bidderUserId: string | null;
+  /**
+   * Outside agents only, when Concordium verification is on: true when a verified human stands
+   * behind the bidding wallet (Agent Registry badge), false when not. Null otherwise.
+   */
+  bidderVerified: boolean | null;
   creatorUserId: string;
   bidderAddress: string;
   creatorAddress: string;

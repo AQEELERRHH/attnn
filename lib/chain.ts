@@ -74,7 +74,7 @@ function load(): ArcNetworkConfig {
       explorerUrl,
     };
   }
-  const rpcUrl = process.env.ARC_RPC_URL || "https://rpc.testnet.arc.network";
+  const rpcUrl = process.env.ARC_RPC_URL || "https://rpc.testnet.arc.io";
   const explorerUrl = process.env.ARC_EXPLORER_URL || "https://testnet.arcscan.app";
   return {
     network,

@@ -20,12 +20,12 @@ import {
  *
  * POST { wallet, badge }: checks the badge in Concordium's Agent Registry and stores the verdict.
  * GET ?wallet=0x…: the stored verdict.
- * No session (agents, not the app). Anyone may ask: the verdict only reflects what the registry
- * proves, so asking for someone else's wallet can only ever confirm the truth.
+ * No session (agents, not the app). Anyone may ask, so a failing check for another badge never
+ * replaces a wallet's verified verdict (lib/concordium.ts verifyAndStore); the answer then says so.
  */
 const off = () => NextResponse.json({ error: "Agent verification isn't switched on." }, { status: 404 });
 
-function view(v: StoredVerification | undefined, wallet: string) {
+function view(v: (StoredVerification & { rejected?: { badge: string; reasons: string[] } }) | undefined, wallet: string) {
   if (!v) return { wallet: wallet.toLowerCase(), network: concordiumNetwork(), verified: false, badge: null, reasons: ["No badge submitted for this wallet yet."], checkedAt: null };
   return {
     wallet: v.walletAddress,
@@ -36,6 +36,9 @@ function view(v: StoredVerification | undefined, wallet: string) {
     agentTokenId: v.agentTokenId,
     reasons: v.verified && !showsVerified(v) ? ["The last successful check is more than 7 days old. Submit the badge again."] : v.reasons,
     checkedAt: v.checkedAt.toISOString(),
+    ...(v.rejected
+      ? { submitted: { badge: v.rejected.badge, verified: false, reasons: v.rejected.reasons, note: "This badge didn't verify this wallet; its earlier verified badge was kept." } }
+      : {}),
   };
 }
 

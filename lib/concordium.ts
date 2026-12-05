@@ -9,7 +9,7 @@
  * for check_badge). No keys, no writes on Concordium: only reads. The verdict rules are in
  * lib/concordium-rules.ts.
  */
-import { inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { agentVerifications } from "@/lib/db/schema";
 import {
@@ -112,13 +112,26 @@ export interface StoredVerification {
 }
 
 /** Runs the check and stores the verdict (one row per wallet; a new badge replaces the old). */
-export async function verifyAndStore(wallet: string, badge: string): Promise<StoredVerification> {
+export type VerifyResult = StoredVerification & {
+  /** Set when the submitted badge failed and an earlier verified verdict (another badge) was kept. */
+  rejected?: { badge: string; reasons: string[] };
+};
+
+/**
+ * Checks `badge` for `wallet` and stores the verdict. Anyone may submit any wallet (no proof of
+ * control), so a failing check for a *different* badge never replaces a verified verdict: otherwise
+ * anyone could hide a real agent's label with a bad badge. Re-checking the same badge always
+ * updates (a revoked agent loses its label), and a passing check always wins, since only the
+ * wallet's own key can bind it to an agent.
+ */
+export async function verifyAndStore(wallet: string, badge: string): Promise<VerifyResult> {
   const walletAddress = wallet.toLowerCase();
+  const network = concordiumNetwork();
   const v = await checkAgentBadge(badge, walletAddress);
   const row = {
     walletAddress,
     badge,
-    network: concordiumNetwork(),
+    network,
     verified: v.verified,
     ownerAccount: v.owner,
     agentTokenId: v.tokenId,
@@ -131,8 +144,17 @@ export async function verifyAndStore(wallet: string, badge: string): Promise<Sto
     .onConflictDoUpdate({
       target: agentVerifications.walletAddress,
       set: { ...row, checkedAt: sql`now()` },
+      ...(v.verified
+        ? {}
+        : {
+            setWhere: sql`not (${agentVerifications.verified} and ${agentVerifications.network} = ${network} and ${agentVerifications.badge} <> ${badge})`,
+          }),
     });
-  return row;
+  const stored = await db.query.agentVerifications.findFirst({ where: eq(agentVerifications.walletAddress, walletAddress) });
+  if (!stored) return row;
+  const out: VerifyResult = { ...stored, reasons: stored.reasons ?? [] };
+  if (stored.badge !== badge) out.rejected = { badge, reasons: v.reasons };
+  return out;
 }
 
 /** Stored verdicts for these wallets on the current network. Empty when switched off or unreadable. */

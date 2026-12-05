@@ -3,14 +3,22 @@
  *
  * Switched on by CONCORDIUM_VERIFY=1 (off: every function here is a no-op, so production is
  * unaffected until migration 0016 is applied and the setting is turned on).
- * Reads the hosted registry service (CONCORDIUM_REGISTRY_URL, default the official host) on
- * CONCORDIUM_NETWORK (testnet by default; mainnet once Attnn. registers there). No keys, no
- * writes on Concordium: only reads. The verdict rules are in lib/concordium-rules.ts.
+ * Reads the hosted registry service's MCP endpoint (CONCORDIUM_REGISTRY_URL + /mcp, default the
+ * official host) on CONCORDIUM_NETWORK (testnet by default): agent_by_token_address, check_badge
+ * and owner_of_key, the tools Concordium's own docs and other teams use (the REST twins exist only
+ * for check_badge). No keys, no writes on Concordium: only reads. The verdict rules are in
+ * lib/concordium-rules.ts.
  */
 import { inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { agentVerifications } from "@/lib/db/schema";
-import { evaluateBadge, type BadgeVerdict } from "@/lib/concordium-rules";
+import {
+  agentExternalKey,
+  badgeRegistryProblem,
+  evaluateBadge,
+  type BadgeVerdict,
+  type ConcordiumNetwork,
+} from "@/lib/concordium-rules";
 
 export const DEFAULT_REGISTRY_URL = "https://agent-registry-mcp.concordium.com";
 /** A stored verdict older than this is checked again before a new bid uses it. */
@@ -22,40 +30,74 @@ const TIMEOUT_MS = 8000;
 export function concordiumVerifyEnabled(): boolean {
   return process.env.CONCORDIUM_VERIFY === "1";
 }
-export function concordiumNetwork(): "mainnet" | "testnet" {
+export function concordiumNetwork(): ConcordiumNetwork {
   return process.env.CONCORDIUM_NETWORK === "mainnet" ? "mainnet" : "testnet";
 }
 function registryUrl(): string {
   return (process.env.CONCORDIUM_REGISTRY_URL || DEFAULT_REGISTRY_URL).replace(/\/+$/, "");
 }
 
-/** The registry couldn't be read (network, 5xx, not JSON): no verdict either way. */
+/** The registry couldn't be read (network, HTTP error, tool error, not JSON): no verdict either way. */
 export class RegistryUnavailable extends Error {}
 
-async function getJson(path: string): Promise<{ status: number; body: unknown }> {
-  const url = `${registryUrl()}${path}${path.includes("?") ? "&" : "?"}network=${concordiumNetwork()}`;
+/**
+ * One tool call on the registry's MCP endpoint (JSON-RPC 2.0, stateless Streamable HTTP: the
+ * answer is JSON or one server-sent event). Returns the tool's text result parsed as JSON (null
+ * for "null"). Anything else throws RegistryUnavailable: a failed read is never a verdict.
+ */
+async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+    res = await fetch(`${registryUrl()}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
   } catch (err) {
-    throw new RegistryUnavailable(`registry unreachable: ${(err as Error).message}`);
+    throw new RegistryUnavailable(`registry unreachable (${name}): ${(err as Error).message}`);
   }
-  if (res.status >= 500) throw new RegistryUnavailable(`registry answered ${res.status}`);
-  const body = await res.json().catch(() => {
-    throw new RegistryUnavailable("registry answered without JSON");
-  });
-  return { status: res.status, body };
+  if (!res.ok) throw new RegistryUnavailable(`registry answered ${res.status} (${name})`);
+  let text = await res.text();
+  if (/^\s*(event|data|id):/m.test(text) && !text.trimStart().startsWith("{")) {
+    const events = text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).filter(Boolean);
+    text = events.at(-1) ?? "";
+  }
+  let message: { error?: { message?: string }; result?: { isError?: boolean; content?: { type?: string; text?: string }[] } };
+  try {
+    message = JSON.parse(text);
+  } catch {
+    throw new RegistryUnavailable(`registry answered without JSON (${name})`);
+  }
+  if (message.error) throw new RegistryUnavailable(`registry error (${name}): ${String(message.error.message ?? "").slice(0, 120)}`);
+  const out = (message.result?.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
+  if (message.result?.isError) throw new RegistryUnavailable(`registry tool error (${name}): ${out.slice(0, 120)}`);
+  if (!out || out.trim() === "null") return null;
+  try {
+    return JSON.parse(out);
+  } catch {
+    throw new RegistryUnavailable(`registry answered without JSON (${name})`);
+  }
 }
 
 /**
- * Checks `badge` against the registry for `wallet`. Throws RegistryUnavailable when the
- * registry can't be read, so a temporary outage never overwrites an earlier verdict.
+ * Checks `badge` against the registry for `wallet` (the five checks in lib/concordium-rules.ts).
+ * Throws RegistryUnavailable when the registry can't be read, so a temporary outage never
+ * overwrites an earlier verdict.
  */
 export async function checkAgentBadge(badge: string, wallet: string): Promise<BadgeVerdict> {
-  const id = encodeURIComponent(badge);
-  const [check, agent] = await Promise.all([getJson(`/v1/check-badge/${id}`), getJson(`/v1/agent-by-token-address/${id}`)]);
-  // A 4xx means "no such badge" or "no such agent": a verdict (not verified), not an outage.
-  return evaluateBadge(check.status < 400 ? check.body : null, agent.status < 400 ? agent.body : null, wallet);
+  const network = concordiumNetwork();
+  // Check 1 first, locally: a badge from any other contract never reaches the registry.
+  const problem = badgeRegistryProblem(badge, network);
+  if (problem) return { verified: false, reasons: [problem], owner: null, tokenId: null };
+  const [agent, check] = await Promise.all([
+    callTool("agent_by_token_address", { token_address: badge, network }),
+    callTool("check_badge", { id: badge, network }),
+  ]);
+  const key = agentExternalKey(agent);
+  const binding = key ? await callTool("owner_of_key", { external_key: key, network }) : null;
+  return evaluateBadge(badge, network, { agent, check, binding }, wallet);
 }
 
 export interface StoredVerification {

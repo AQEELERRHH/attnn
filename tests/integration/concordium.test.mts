@@ -16,35 +16,54 @@ process.env.CONCORDIUM_VERIFY = "1";
 process.env.CONCORDIUM_NETWORK = "testnet";
 process.env.CONCORDIUM_REGISTRY_URL = "https://registry.test";
 
-const WALLET = "0xabc0000000000000000000000000000000000a11";
-const OTHER = "0x9990000000000000000000000000000000000999";
-const BADGE = "JyP9YJY7vGJzz77VkQFFw";
+const { privateKeyToAccount } = await import("viem/accounts");
+const { encodeBadge } = await import("../../lib/concordium-rules.ts");
 
-// The registry at the network edge. `registry` decides what it answers.
+const ACCOUNT = privateKeyToAccount(`0x${"01".repeat(32)}`);
+const OTHER_ACCOUNT = privateKeyToAccount(`0x${"02".repeat(32)}`);
+const WALLET = ACCOUNT.address.toLowerCase();
+const OWNER = "4mX6mBtX2FUgoW8hMio2hcjZsh57hcPG2gN9vTi71bYrb5FoTj";
+const BADGE = encodeBadge(BigInt(12802), BigInt(0), BigInt(1514));
+
+// The registry's MCP endpoint at the network edge. `registry` decides what it answers.
 const registry = {
   status: 200,
+  toolError: false,
   badgeValid: true,
   agentStatus: "Active",
-  boundTo: WALLET,
-  calls: [] as string[],
+  keyOf: ACCOUNT.publicKey as string,
+  bindingOwner: OWNER as string | null,
+  calls: [] as { tool: string; args: Record<string, unknown> }[],
 };
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (!url.startsWith("https://registry.test/")) return realFetch(input, init);
-  registry.calls.push(url);
-  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  if (registry.status !== 200) return json(registry.status, { error: "down" });
-  if (url.includes("/v1/check-badge/")) return json(200, { badge_valid: registry.badgeValid, issues: [], checks: { hash_matches_on_chain: true } });
-  if (url.includes("/v1/agent-by-token-address/")) {
-    return json(200, {
+  if (url !== "https://registry.test/mcp" || init?.method !== "POST") return new Response("not found", { status: 404 });
+  const rpc = JSON.parse(String(init.body));
+  const tool = rpc.params.name as string;
+  registry.calls.push({ tool, args: rpc.params.arguments });
+  if (registry.status !== 200) return new Response("down", { status: registry.status });
+  const reply = (value: unknown) =>
+    new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(value) }], isError: registry.toolError } })}\n\n`, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  if (tool === "agent_by_token_address") {
+    return reply({
+      network: "testnet",
+      token_address: BADGE,
       token_id: "1514",
-      owner: "43JZTBYtNQmzy9JfG8x7TyTo5hdLhvYd4HR1x4HLyCBpfgTZkt",
+      owner_account: OWNER,
+      agent_uri: "https://agent.example/card.json",
+      metadata_hash_hex: "ab".repeat(32),
       status: registry.agentStatus,
-      external_reference: { kind: "Cis8", key: { namespace: "eip155:5042002", address: registry.boundTo } },
+      external_reference: { key: { namespace: "eip155:5042002", key_type: "secp256k1-uncompressed", public_key_hex: registry.keyOf.slice(2) } },
     });
   }
-  return json(404, { error: "not found" });
+  if (tool === "check_badge") return reply({ badge_valid: registry.badgeValid, issues: [], checks: { hash_matches_on_chain: registry.badgeValid } });
+  if (tool === "owner_of_key") return reply(registry.bindingOwner ? { owner_account: registry.bindingOwner, status: "Active" } : null);
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "unknown tool" } }), { status: 200 });
 }) as typeof fetch;
 
 const { NextRequest } = await import("next/server");
@@ -71,7 +90,7 @@ before(async () => {
 beforeEach(async () => {
   await truncateAll();
   await db.delete(agentVerifications); // not one of the shared tables truncateAll clears
-  Object.assign(registry, { status: 200, badgeValid: true, agentStatus: "Active", boundTo: WALLET, calls: [] });
+  Object.assign(registry, { status: 200, toolError: false, badgeValid: true, agentStatus: "Active", keyOf: ACCOUNT.publicKey, bindingOwner: OWNER, calls: [] });
   process.env.CONCORDIUM_VERIFY = "1";
 });
 after(async () => {
@@ -87,15 +106,17 @@ describe("POST /api/v1/agents/verify", () => {
     assert.equal(body.verified, true);
     assert.equal(body.wallet, WALLET);
     assert.equal(body.network, "testnet");
-    assert.ok(registry.calls.every((u) => u.includes("network=testnet")));
+    assert.deepEqual(registry.calls.map((c) => c.tool).sort(), ["agent_by_token_address", "check_badge", "owner_of_key"]);
+    assert.ok(registry.calls.every((c) => c.args.network === "testnet"));
     const [row] = await db.select().from(agentVerifications);
     assert.equal(row!.verified, true);
     assert.equal(row!.badge, BADGE);
-    assert.equal(row!.ownerAccount, "43JZTBYtNQmzy9JfG8x7TyTo5hdLhvYd4HR1x4HLyCBpfgTZkt");
+    assert.equal(row!.ownerAccount, OWNER);
+    assert.equal(row!.agentTokenId, "1514");
   });
 
   test("someone else's badge (bound to another wallet) never verifies this one", async () => {
-    registry.boundTo = OTHER;
+    registry.keyOf = OTHER_ACCOUNT.publicKey;
     const body = await (await post({ wallet: WALLET, badge: BADGE })).json();
     assert.equal(body.verified, false);
     assert.match(body.reasons.join(" "), /different wallet/);
@@ -111,11 +132,29 @@ describe("POST /api/v1/agents/verify", () => {
     assert.equal(row!.verified, false);
   });
 
-  test("a registry outage answers 503 and keeps the earlier verdict", async () => {
+  test("a key bound to someone else's account, or not bound at all, is not verified", async () => {
+    registry.bindingOwner = "2yR1ck8SshaDaK1QbjkRbafjoRtzSVJ1LSSyn23AdkWazZ4Rqh";
+    assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, false);
+    registry.bindingOwner = null;
+    const body = await (await post({ wallet: WALLET, badge: BADGE })).json();
+    assert.equal(body.verified, false);
+    assert.match(body.reasons.join(" "), /no binding/);
+  });
+
+  test("a badge from another registry contract is refused without asking the registry", async () => {
+    const body = await (await post({ wallet: WALLET, badge: encodeBadge(BigInt(5), BigInt(0), BigInt(1514)) })).json();
+    assert.equal(body.verified, false);
+    assert.match(body.reasons.join(" "), /official/);
+    assert.equal(registry.calls.length, 0);
+  });
+
+  test("a registry outage or tool error answers 503 and keeps the earlier verdict", async () => {
     assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, true);
     registry.status = 502;
-    const res = await post({ wallet: WALLET, badge: BADGE });
-    assert.equal(res.status, 503);
+    assert.equal((await post({ wallet: WALLET, badge: BADGE })).status, 503);
+    registry.status = 200;
+    registry.toolError = true;
+    assert.equal((await post({ wallet: WALLET, badge: BADGE })).status, 503);
     const [row] = await db.select().from(agentVerifications);
     assert.equal(row!.verified, true, "an outage must not erase a verified wallet");
   });

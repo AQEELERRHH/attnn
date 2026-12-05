@@ -1,99 +1,187 @@
 /**
  * "Verified by Concordium" for outside agents: the verdict rules. Pure, no database or network.
- * A wallet is verified only when the registry's badge check passes, the agent is Active and its
- * CIS-8 key binding is this exact wallet. Everything else fails closed.
+ * A wallet is verified only when Concordium's five verifier checks pass (trusted registry, active,
+ * same URL, same bytes, same owner) and the agent's CIS-8 key is this exact wallet. Everything
+ * else fails closed. The badges below are real testnet badges (AfriRadar's and the Workshop 6
+ * example), so badge decoding is checked against the live format.
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { privateKeyToAccount } from "viem/accounts";
 
 process.env.DATABASE_URL ??= "postgres://unused@127.0.0.1:9/none"; // imported, never queried
 
-const { evaluateBadge, extractEvmAddresses, BADGE_RE } = await import("../../lib/concordium-rules.ts");
+const {
+  evaluateBadge,
+  decodeBadge,
+  encodeBadge,
+  badgeRegistryProblem,
+  sameAccount,
+  accountAlias,
+  evmAddressOfKey,
+  BADGE_RE,
+} = await import("../../lib/concordium-rules.ts");
 
-const WALLET = "0xAbC0000000000000000000000000000000000a11";
-const OTHER = "0x9990000000000000000000000000000000000999";
-const goodCheck = { badge_valid: true, issues: [], checks: { hash_matches_on_chain: true, extension_conformant: true } };
+const ACCOUNT = privateKeyToAccount(`0x${"01".repeat(32)}`);
+const OTHER_ACCOUNT = privateKeyToAccount(`0x${"02".repeat(32)}`);
+const WALLET = ACCOUNT.address; // checksummed
+const OWNER = "4mX6mBtX2FUgoW8hMio2hcjZsh57hcPG2gN9vTi71bYrb5FoTj";
+const STRANGER = "2yR1ck8SshaDaK1QbjkRbafjoRtzSVJ1LSSyn23AdkWazZ4Rqh";
+const BADGE = encodeBadge(BigInt(12802), BigInt(0), BigInt(1514));
+const HASH = "ab".repeat(32);
+
+const key = (publicKey: string = ACCOUNT.publicKey, over: Record<string, unknown> = {}) => ({
+  namespace: "eip155:5042002",
+  key_type: "secp256k1-uncompressed",
+  public_key_hex: publicKey.replace(/^0x/, ""),
+  ...over,
+});
 const agent = (over: Record<string, unknown> = {}) => ({
-  token_id: "1575",
-  owner: "3MCdY7giMDgcEgYwoVrcvHk1EuMpKgAreMsKiy7cLJFRfhcn44",
+  network: "testnet",
+  token_address: BADGE,
+  token_id: "1514",
+  owner_account: OWNER,
+  agent_uri: "https://agent.example/.well-known/agent-card.json",
+  metadata_hash_hex: HASH,
   status: "Active",
-  external_reference: { kind: "Cis8", key: { namespace: "eip155:8453", key_type: "secp256k1", address: WALLET } },
+  external_reference: { key: key() },
+  ...over,
+});
+const check = (over: Record<string, unknown> = {}) => ({
+  badge_valid: true,
+  issues: [],
+  checks: { hash_matches_on_chain: true, extension_conformant: true, verification_present: true },
+  ...over,
+});
+const binding = (over: Record<string, unknown> = {}) => ({ owner_account: OWNER, status: "Active", ...over });
+const answers = (over: Partial<{ agent: unknown; check: unknown; binding: unknown }> = {}) => ({
+  agent: agent(),
+  check: check(),
+  binding: binding(),
   ...over,
 });
 
+describe("badge decoding (check 1, done here, trusting no service)", () => {
+  test("real testnet badges decode to the official CIS-8004 contract and their token ids", () => {
+    const cases: [string, string][] = [
+      ["JyP9X8gWYrGYjfB3DkZch", "1708"],
+      ["JyP9X9mzUsmUZnQoYUytX", "1709"],
+      ["JyP9XE9vCymBtHMwCFfsH", "1713"],
+      ["JyP9XGLt52m3YXqZNN9G9", "1715"],
+      ["JyP9UhTu6PeHXpm6LAhSy", "43"],
+    ];
+    for (const [badge, id] of cases) {
+      assert.deepEqual(decodeBadge(badge), { index: BigInt(12802), subindex: BigInt(0), tokenId: id }, badge);
+      assert.equal(encodeBadge(BigInt(12802), BigInt(0), BigInt(id)), badge);
+      assert.equal(badgeRegistryProblem(badge, "testnet"), null);
+    }
+  });
+
+  test("a badge from another contract, the other network or with a bad checksum is refused", () => {
+    assert.match(badgeRegistryProblem(encodeBadge(BigInt(99), BigInt(0), BigInt(1)), "testnet")!, /official/);
+    assert.match(badgeRegistryProblem("JyP9X8gWYrGYjfB3DkZch", "mainnet")!, /official.*mainnet/);
+    assert.equal(badgeRegistryProblem(encodeBadge(BigInt(10082), BigInt(0), BigInt(7)), "mainnet"), null);
+    assert.equal(decodeBadge("JyP9X8gWYrGYjfB3DkZcj"), null, "one character changed");
+    assert.match(badgeRegistryProblem("JyP9X8gWYrGYjfB3DkZcj", "testnet")!, /valid/);
+  });
+
+  test("BADGE_RE accepts Base58 only", () => {
+    assert.ok(BADGE_RE.test("JyP9X8gWYrGYjfB3DkZch"));
+    assert.ok(!BADGE_RE.test("../../admin"));
+    assert.ok(!BADGE_RE.test("0OIl0OIl0OIl"));
+  });
+});
+
+describe("accounts and keys", () => {
+  test("accounts compare alias-safe: an alias is the same account, another account isn't", () => {
+    const alias = accountAlias(OWNER, 0xabcdef)!;
+    assert.notEqual(alias, OWNER);
+    assert.ok(sameAccount(OWNER, alias));
+    assert.ok(sameAccount(`ccd:4221332d34e1694168c2a0c0b3fd0f27:${OWNER}`, OWNER), "CAIP-10 form");
+    assert.ok(!sameAccount(OWNER, STRANGER));
+    assert.ok(!sameAccount(OWNER, "not an account"));
+    assert.ok(!sameAccount(OWNER, null));
+  });
+
+  test("an uncompressed secp256k1 key on an EVM namespace gives its address; anything else none", () => {
+    const want = WALLET.toLowerCase();
+    assert.equal(evmAddressOfKey(key()), want);
+    assert.equal(evmAddressOfKey(key(ACCOUNT.publicKey.slice(4))), want, "without the 04 prefix");
+    assert.equal(evmAddressOfKey(key(undefined, { namespace: "eip155" })), want);
+    assert.equal(evmAddressOfKey(key(undefined, { namespace: "solana:mainnet" })), null);
+    assert.equal(evmAddressOfKey(key(undefined, { key_type: "secp256k1-compressed" })), null);
+    assert.equal(evmAddressOfKey(key(undefined, { key_type: "ed25519" })), null);
+    assert.equal(evmAddressOfKey(key("04" + "zz".repeat(64))), null);
+    assert.equal(evmAddressOfKey(null), null);
+  });
+});
+
 describe("evaluateBadge", () => {
-  test("a passing badge, an Active agent and a key binding to this wallet: verified", () => {
-    const v = evaluateBadge(goodCheck, agent(), WALLET.toLowerCase());
-    assert.equal(v.verified, true);
+  test("all five checks pass and the key is this wallet: verified", () => {
+    const v = evaluateBadge(BADGE, "testnet", answers(), WALLET.toLowerCase());
     assert.deepEqual(v.reasons, []);
-    assert.equal(v.owner, "3MCdY7giMDgcEgYwoVrcvHk1EuMpKgAreMsKiy7cLJFRfhcn44");
-    assert.equal(v.tokenId, "1575");
+    assert.equal(v.verified, true);
+    assert.equal(v.owner, OWNER);
+    assert.equal(v.tokenId, "1514");
   });
 
   test("the wallet comparison ignores letter case", () => {
-    assert.equal(evaluateBadge(goodCheck, agent(), WALLET.toUpperCase().replace("0X", "0x")).verified, true);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers(), WALLET.toUpperCase().replace("0X", "0x")).verified, true);
   });
 
-  test("someone else's badge: the linked key is a different wallet, not verified", () => {
-    const v = evaluateBadge(goodCheck, agent(), OTHER);
+  test("someone else's badge (its key is another wallet) never verifies this one", () => {
+    const v = evaluateBadge(BADGE, "testnet", answers({ agent: agent({ external_reference: { key: key(OTHER_ACCOUNT.publicKey) } }) }), WALLET);
     assert.equal(v.verified, false);
     assert.match(v.reasons.join(" "), /different wallet/);
   });
 
-  test("badge_valid false, or any issue, or a card hash mismatch: not verified", () => {
-    assert.equal(evaluateBadge({ badge_valid: false }, agent(), WALLET).verified, false);
-    assert.equal(evaluateBadge({ badge_valid: true, issues: ["card unreachable"] }, agent(), WALLET).verified, false);
-    assert.equal(evaluateBadge({ badge_valid: true, issues: [], checks: { hash_matches_on_chain: false } }, agent(), WALLET).verified, false);
+  test("check 1: a record for another token than the badge is refused", () => {
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ agent: agent({ token_id: "9" }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ agent: agent({ token_address: "JyP9X8gWYrGYjfB3DkZch" }) }), WALLET).verified, false);
+    const foreign = evaluateBadge(encodeBadge(BigInt(5), BigInt(0), BigInt(1514)), "testnet", answers(), WALLET);
+    assert.equal(foreign.verified, false);
+    assert.match(foreign.reasons.join(" "), /official/);
   });
 
-  test("a revoked or unknown agent: not verified", () => {
-    assert.equal(evaluateBadge(goodCheck, agent({ status: "Revoked" }), WALLET).verified, false);
-    assert.equal(evaluateBadge(goodCheck, agent({ status: undefined }), WALLET).verified, false);
-    assert.equal(evaluateBadge(goodCheck, null, WALLET).verified, false);
-  });
-
-  test("no external key, or a non-CIS-8 reference (a platform handle): not verified", () => {
-    assert.equal(evaluateBadge(goodCheck, agent({ external_reference: undefined }), WALLET).verified, false);
-    const handle = agent({ external_reference: { kind: "Cis10", key: { platform: "x", handle: WALLET } } });
-    assert.equal(evaluateBadge(goodCheck, handle, WALLET).verified, false);
-  });
-
-  test("an empty or malformed registry answer never verifies", () => {
-    for (const c of [null, undefined, "ok", [], {}, { badge_valid: "true" }]) {
-      assert.equal(evaluateBadge(c, agent(), WALLET).verified, false);
+  test("check 2: a revoked or unknown status is refused", () => {
+    for (const status of ["Revoked", "active", undefined]) {
+      const v = evaluateBadge(BADGE, "testnet", answers({ agent: agent({ status }) }), WALLET);
+      assert.equal(v.verified, false, String(status));
+      assert.match(v.reasons.join(" "), /isn't active/);
     }
   });
 
-  test("a wrapped agent record ({ agent: … }) and enum-shaped status/kind are read the same", () => {
-    const wrapped = { agent: agent({ status: { Active: {} }, external_reference: { kind: { Cis8: { address: WALLET } } } }) };
-    assert.equal(evaluateBadge(goodCheck, wrapped, WALLET).verified, true);
-  });
-});
-
-describe("extractEvmAddresses", () => {
-  test("finds 20-byte addresses as hex, with or without 0x, anywhere inside", () => {
-    const got = extractEvmAddresses({ a: { b: ["x", "abc0000000000000000000000000000000000a11"] } });
-    assert.ok(got.has(WALLET.toLowerCase()));
-  });
-
-  test("turns an uncompressed public key into its address", () => {
-    // Private key 1: a well-known secp256k1 test vector.
-    const pub = "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8";
-    assert.ok(extractEvmAddresses({ public_key: pub }).has("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"));
+  test("checks 3 and 4: no anchored card, a failed badge check or a changed card is refused", () => {
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ agent: agent({ agent_uri: null }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ agent: agent({ metadata_hash_hex: null }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ check: check({ badge_valid: false }) }), WALLET).verified, false);
+    const changed = evaluateBadge(BADGE, "testnet", answers({ check: check({ checks: { hash_matches_on_chain: false } }) }), WALLET);
+    assert.equal(changed.verified, false);
+    assert.match(changed.reasons.join(" "), /hash_matches_on_chain/);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ check: check({ issues: [{ severity: "error", message: "x" }] }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ check: check({ issues: [{ message: "no severity" }] }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ check: null }), WALLET).verified, false);
   });
 
-  test("reads a byte-array address", () => {
-    const bytes = Array.from({ length: 20 }, (_, i) => (i === 19 ? 0x11 : 0));
-    assert.ok(extractEvmAddresses({ key: bytes }).has("0x0000000000000000000000000000000000000011"));
+  test("a warning from Concordium's check doesn't block a badge that passed", () => {
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ check: check({ issues: [{ severity: "warning", message: "x" }] }) }), WALLET).verified, true);
   });
-});
 
-describe("BADGE_RE", () => {
-  test("accepts Base58 badges and rejects anything else", () => {
-    assert.ok(BADGE_RE.test("JyP9YJY7vGJzz77VkQFFw"));
-    assert.ok(BADGE_RE.test("3MCdY7giMDgcEgYwoVrcvHk1EuMpKgAreMsKiy7cLJFRfhcn44"));
-    for (const bad of ["", "short", "has space here x", "0OIl0OIl0OIl", "../../admin", "JyP9YJY7vGJzz77VkQFFw?x=1"]) {
-      assert.equal(BADGE_RE.test(bad), false, bad);
-    }
+  test("check 5: the key must be bound in CIS-8, active, to the agent's own owner (alias-safe)", () => {
+    const unbound = evaluateBadge(BADGE, "testnet", answers({ binding: null }), WALLET);
+    assert.equal(unbound.verified, false);
+    assert.match(unbound.reasons.join(" "), /no binding/);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ binding: binding({ owner_account: STRANGER }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ binding: binding({ status: "Revoked" }) }), WALLET).verified, false);
+    assert.equal(evaluateBadge(BADGE, "testnet", answers({ binding: binding({ owner_account: accountAlias(OWNER, 7) }) }), WALLET).verified, true);
+  });
+
+  test("no agent, no key, or a key we can't read: not verified, with a reason", () => {
+    for (const a of [null, {}, "nope"]) assert.equal(evaluateBadge(BADGE, "testnet", answers({ agent: a }), WALLET).verified, false);
+    const noKey = evaluateBadge(BADGE, "testnet", answers({ agent: agent({ external_reference: null }) }), WALLET);
+    assert.match(noKey.reasons.join(" "), /no external key/);
+    const compressed = evaluateBadge(BADGE, "testnet", answers({ agent: agent({ external_reference: { key: key(undefined, { key_type: "secp256k1-compressed" }) } }) }), WALLET);
+    assert.equal(compressed.verified, false);
+    assert.match(compressed.reasons.join(" "), /uncompressed/);
   });
 });

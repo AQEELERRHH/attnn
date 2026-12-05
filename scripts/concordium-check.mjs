@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * READ-ONLY. Prints what Concordium's Agent Registry answers for a badge, so we can confirm the
- * response shapes lib/concordium-rules.ts reads, and whether a wallet would count as verified.
+ * READ-ONLY. Asks Concordium's Agent Registry (its MCP endpoint, the same three tools the app
+ * calls) about a badge, prints the raw answers, and says which of the checks would pass for a
+ * wallet. Use it to confirm the response shapes lib/concordium-rules.ts reads.
  *
  *   node scripts/concordium-check.mjs <badge> <wallet> [--network testnet|mainnet]
  *
@@ -16,26 +17,44 @@ if (!badge || !wallet) {
   process.exit(1);
 }
 
-async function show(path) {
-  const url = `${base}${path}?network=${network}`;
+async function tool(name, args) {
+  console.log(`\n=== ${name} ${JSON.stringify(args)}`);
   try {
-    const res = await fetch(url, { headers: { accept: "application/json" } });
-    const text = await res.text();
-    let body;
-    try { body = JSON.parse(text); } catch { body = text; }
-    console.log(`\n=== GET ${url}\n    status ${res.status}\n`);
-    console.log(typeof body === "string" ? body : JSON.stringify(body, null, 2));
-    return body;
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    let text = await res.text();
+    console.log(`    HTTP ${res.status}`);
+    if (!text.trimStart().startsWith("{")) text = text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).at(-1) ?? text;
+    const msg = JSON.parse(text);
+    if (msg.error) return console.log("    JSON-RPC error:", msg.error), undefined;
+    const out = (msg.result?.content ?? []).map((c) => c.text ?? "").join("");
+    if (msg.result?.isError) return console.log("    tool error:", out), undefined;
+    const value = out && out !== "null" ? JSON.parse(out) : null;
+    console.log(JSON.stringify(value, null, 2));
+    return value;
   } catch (err) {
-    console.log(`\n=== GET ${url}\n    failed: ${err.message}`);
-    return null;
+    console.log(`    failed: ${err.message}`);
+    return undefined;
   }
 }
 
-const check = await show(`/v1/check-badge/${encodeURIComponent(badge)}`);
-const agent = await show(`/v1/agent-by-token-address/${encodeURIComponent(badge)}`);
-const text = JSON.stringify(agent ?? {}).toLowerCase();
+const agent = await tool("agent_by_token_address", { token_address: badge, network });
+const check = await tool("check_badge", { id: badge, network });
+const key = agent?.external_reference?.key;
+const binding = key ? await tool("owner_of_key", { external_key: key, network }) : null;
+
+let verdict = null;
+try {
+  // Same rules the app uses (needs a TypeScript-aware node, e.g. node --experimental-strip-types).
+  const { evaluateBadge } = await import("../lib/concordium-rules.ts");
+  verdict = evaluateBadge(badge, network, { agent, check, binding }, wallet);
+} catch {
+  /* plain node: show the raw answers only */
+}
 console.log("\n=== Quick read");
-console.log("badge_valid:", check?.badge_valid);
-console.log("wallet appears in the agent record:", text.includes(wallet.toLowerCase().replace(/^0x/, "")));
+console.log("status:", agent?.status, "| badge_valid:", check?.badge_valid, "| key:", key ? `${key.namespace} ${key.key_type}` : "none", "| binding owner:", binding?.owner_account ?? binding?.owner ?? null, "| agent owner:", agent?.owner_account ?? null);
+if (verdict) console.log("Attnn. verdict:", verdict.verified ? "VERIFIED" : "not verified", verdict.reasons);
 console.log("\nSend this whole output to the team so the parser can be confirmed against the live registry.");

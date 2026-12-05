@@ -230,3 +230,47 @@ describe("live registry answers (AfriRadar's demo buyer, testnet, 5 Dec 2026)", 
     assert.equal(v.verified, true);
   });
 });
+
+describe("live registry answers (Attnn. demo bidder #1773, testnet, 5 Dec 2026)", () => {
+  // Recorded with scripts/concordium-check.mjs: an EVM-bound agent, card pinned, binding active.
+  const badge = "JyP9YMpp6XgsfmcsMRBL8";
+  const owner = "4nh4opMNaeFi93yuUkeigCXw3L8rnjAf9X5th1Y6T6zY3URbzf";
+  const wallet = "0x2456453f8994cb980504612bc3f3c5f0ff3da418";
+  const uri = "https://raw.githubusercontent.com/AQEELERRHH/attnn/d082e556656fdcd08556467b920a2da0b02ba3de/docs/agents/attnn-demo-bidder.json";
+  const hash = "a46a07fcde20043872afc998ff761d6e5465c406b7ce44340506d9210df9ae9b";
+  const agentRecord = {
+    network: "testnet", token_address: badge, token_id: "1773", token_id_u64: 1773, owner_account: owner, agent_uri: uri, metadata_hash_hex: hash,
+    external_reference: {
+      contract_address: { index: 12801, subindex: 0 }, kind: "Cis8",
+      key: { namespace: "eip155:1", key_type: "secp256k1-uncompressed", public_key_hex: "04c1a9fe094f4f0beedd4c6fd8452f021ee294b5cf0acc3d16346f600ad0a06ca9730a7dd2667b946a8df4ec9d00883a7f8fba4dd7e2de369c4a2c7a53c9504b8f" },
+    },
+    agent_wallet: owner, status: "Active", registered_at: "2026-12-05T12:50:16.604+00:00",
+  };
+  const badgeCheck = {
+    token_id: 1773, token_address: badge, agent_uri: uri, http_status: 200, card_sha256: hash,
+    on_chain: { owner_account: owner, status: "Active", agent_uri: uri, metadata_hash_hex: hash },
+    checks: {
+      on_chain_agent_found: true, status_active: true, has_agent_uri: true, card_fetched: true, hash_matches_on_chain: true, badge_present: true,
+      badge_embedding: "extension", badge_well_formed: true, token_address_matches: true, owner_matches: true, contracts_match: true,
+      verify_present: true, extension_conformant: true, verification_present: true, verify_url_matches: true,
+    },
+    badge_valid: true, issues: [], network: "testnet",
+  };
+  const keyBinding = {
+    network: "testnet", owner,
+    external_key: { namespace: "eip155:1", key_type: "secp256k1-compressed", public_key_hex: "03c1a9fe094f4f0beedd4c6fd8452f021ee294b5cf0acc3d16346f600ad0a06ca9" },
+    proof_scheme: "ethereum-personal-sign", metadata: [{ key: "external_address", value: wallet }], status: "Active",
+  };
+
+  test("the demo bidder's wallet is verified", () => {
+    const v = evaluateBadge(badge, "testnet", { agent: agentRecord, check: badgeCheck, binding: keyBinding }, wallet);
+    assert.deepEqual(v.reasons, []);
+    assert.equal(v.verified, true);
+    assert.equal(v.tokenId, "1773");
+    assert.equal(v.owner, owner);
+  });
+
+  test("any other wallet presenting the same badge is not", () => {
+    assert.equal(evaluateBadge(badge, "testnet", { agent: agentRecord, check: badgeCheck, binding: keyBinding }, WALLET).verified, false);
+  });
+});

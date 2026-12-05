@@ -132,6 +132,39 @@ describe("POST /api/v1/agents/verify", () => {
     assert.equal(row!.verified, false);
   });
 
+  test("a failing badge from someone else can't hide a wallet's verified label", async () => {
+    assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, true);
+    for (const other of [encodeBadge(BigInt(5), BigInt(0), BigInt(1514)), encodeBadge(BigInt(12802), BigInt(0), BigInt(9999))]) {
+      const body = await (await post({ wallet: WALLET, badge: other })).json();
+      assert.equal(body.verified, true, "the earlier verified verdict stands");
+      assert.equal(body.badge, BADGE);
+      assert.equal(body.submitted.badge, other);
+      assert.equal(body.submitted.verified, false);
+      const [row] = await db.select().from(agentVerifications);
+      assert.equal(row!.verified, true);
+      assert.equal(row!.badge, BADGE);
+    }
+  });
+
+  test("re-checking the same badge still removes the label when the agent is revoked", async () => {
+    assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, true);
+    registry.agentStatus = "Revoked";
+    const body = await (await post({ wallet: WALLET, badge: BADGE })).json();
+    assert.equal(body.verified, false);
+    assert.equal(body.submitted, undefined);
+    const [row] = await db.select().from(agentVerifications);
+    assert.equal(row!.verified, false);
+  });
+
+  test("an unverified wallet's row can be replaced by any later check", async () => {
+    registry.agentStatus = "Revoked";
+    assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, false);
+    const other = encodeBadge(BigInt(5), BigInt(0), BigInt(1));
+    const body = await (await post({ wallet: WALLET, badge: other })).json();
+    assert.equal(body.badge, other);
+    assert.equal(body.submitted, undefined);
+  });
+
   test("a key bound to someone else's account, or not bound at all, is not verified", async () => {
     registry.bindingOwner = "2yR1ck8SshaDaK1QbjkRbafjoRtzSVJ1LSSyn23AdkWazZ4Rqh";
     assert.equal((await (await post({ wallet: WALLET, badge: BADGE })).json()).verified, false);

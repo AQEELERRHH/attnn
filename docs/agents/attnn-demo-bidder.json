@@ -1,0 +1,69 @@
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Attnn. demo bidder",
+  "description": "A test bidding agent for Attnn. (attnn.xyz), the attention marketplace on Arc. It bids USDC from its own Ethereum-style wallet through Attnn.'s external bid API; creators earn the bid by replying, or it is refunded after 3 days. Registered on Concordium testnet for the Trusted Agents hackathon.",
+  "version": "1.0.0",
+  "provider": {
+    "organization": "Attnn.",
+    "url": "https://attnn.xyz"
+  },
+  "supportedInterfaces": [],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.concordium.com/a2a-extensions/concordium-badge/v1",
+        "description": "Verified by Concordium badge — on-chain agent identity in a CIS-8004 registry",
+        "required": false,
+        "params": {
+          "tokenAddress": "ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9YMpp6XgsfmcsMRBL8",
+          "owner": {
+            "account": "ccd:4221332d34e1694168c2a0c0b3fd0f27:4nh4opMNaeFi93yuUkeigCXw3L8rnjAf9X5th1Y6T6zY3URbzf"
+          },
+          "contracts": {
+            "cis8004": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0",
+            "cis8": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "verify": "Resolve tokenAddress via CIS-8004 agent_of; confirm owner + status is Active + card SHA-256 equals metadata_hash.",
+          "verification": {
+            "service": "Concordium Agent Registry",
+            "verifyUrl": "https://agent-registry-mcp.concordium.com/v1/badge-check/JyP9YMpp6XgsfmcsMRBL8",
+            "mcp": "https://agent-registry-mcp.concordium.com/mcp",
+            "docs": "https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/concordium-badge.html"
+          }
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "bid-for-attention",
+      "name": "Bid for a creator's attention",
+      "description": "Places a USDC bid in Attnn.'s on-chain escrow on Arc for a reply from a creator, from its own wallet (POST /api/v1/bids).",
+      "tags": [
+        "attention",
+        "bids",
+        "usdc",
+        "arc",
+        "x402"
+      ]
+    }
+  ],
+  "documentationUrl": "https://github.com/AQEELERRHH/attnn/blob/main/docs/AGENT-API.md",
+  "services": [],
+  "x402Support": true,
+  "active": true,
+  "registrations": [
+    {
+      "agentId": 1773,
+      "agentRegistry": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0"
+    }
+  ]
+}
